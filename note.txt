@@ -1,0 +1,84 @@
+## GBRAIN
+# install latest version of gbrain
+curl -fsSL https://raw.githubusercontent.com/garrytan/gbrain/stable/scripts/install.sh  > gbrain-install.sh
+https://github.com/garrytan/gbrain/releases -> latest
+bash ./gbrain-install.sh --prefix $HOME/sw/gbrain-$latest
+
+
+## OLLAMA
+export LLAMA_PORT=11435
+# install ollama CPU-only local embedding
+curl -sIL https://ollama.com/download/ollama-linux-amd64.tar.zst | grep -i '^location:' > latest
+curl -L https://ollama.com/download/ollama-linux-amd64.tar.zst -o ollama-linux-amd64.tar.zst
+mkdir /home/yuan/sw/ollama-$latest
+tar -C $HOME/sw/ollama-$latest -xf ollama-linux-amd64.tar.zst 
+# start ollama server and manage embedding
+export OLLAMA_MODELS=$LLAMA_MODELS
+export OLLAMA_HOST=localhost:$LLAMA_PORT
+$HOME/sw/ollama-$latest/bin/ollama pull nomic-embed-text
+nohup $HOME/sw/ollama-$latest/bin/ollama  serve > /tmp/ollama.log 2>&1 &
+curl -s "http://${OLLAMA_HOST#http://}/api/embed" -d '{"model": "nomic-embed-text", "input": "Hello world, testing local embeddings."}' 
+
+
+## LLAMA.CPP need to switch to a build for Rocky 9.8
+curl -fsSL https://api.github.com/repos/ggml-org/llama.cpp/releases/latest | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' > latest
+LLAMA_BUILD=$(curl -sL https://github.com/ggml-org/llama.cpp/releases/latest/download/nightly-tag.txt)
+curl -LO "https://github.com/ggml-org/llama.cpp/releases/download/${LLAMA_BUILD}/llama-${LLAMA_BUILD}-bin-ubuntu-x64.tar.gz"
+tar -xzf "llama-${LLAMA_BUILD}-bin-ubuntu-x64.tar.gz" -C $HOME/sw/llama.cpp-$latest --strip-components=1
+# download nomic model
+export LLAMA_MODELS=$HOME/sw/ollama-$latest/model
+cat $LLAMA_MODELS/blobs/sha256-31df23ea7daa448f9ccdbbcecce6c14689c8552222b80defd3830707c0139d4f 
+mkdir -p $LLAMA_MODELS/llama.cpp 
+ln -sf $LLAMA_MODELS/blobs/sha256-970aa74c0a90ef7482477cf803618e776e173c007bf957f635f1015bfcfef0e6  $OLLAMA_MODELS/llama.cpp/nomic-embed-text-v1.5.F16.gguf
+# start llama server form embedding
+$HOME/sw/llama.cpp-$latest/llama-server --model $LLAMA_MODELS/llama.cpp/nomic-embed-text-v1.5.F16.gguf --embeddings --pooling mean --host localhost --port $LLAMA_PORT  --threads 4 > /tmp/llama.embedding.log 2>&1 &
+curl -s http://localhost:$LLAMA_PORT/embeddings  -H "Content-Type: application/json" -d '{ "input": "search_document: Hello world, testing local llama.cpp embeddings." }'
+
+
+## CLAUDE
+latest=$(curl -fsSL  https://downloads.claude.ai/claude-code-releases/latest)
+mkdir -p "$HOME/sw/claude-$latest/bin"
+curl -fsSL "https://downloads.claude.ai/claude-code-releases/$latest/linux-x64/claude" -o "$HOME/sw/claude-$latest/bin/claude"
+chmod +x $HOME/sw/claude-$latest/bin/claude
+mkdir -p $HOME/.claude
+cat << 'EOF' > $HOME/.claude/settings.json
+{
+  "env": {
+    "DISABLE_AUTOUPDATER": "1"
+  }
+}
+EOF
+$HOME/sw/claude-$latest/bin/claude auth login
+$HOME/sw/claude-$latest/bin/claude auth status
+
+
+## OPENCODE
+# wget https://opencode.ai/update/api/latest/desktop/opencode/opencode-desktop-linux-amd64.deb
+# dpkg-deb -f ./opencode-desktop-linux-amd64.deb Version
+https://github.com/anomalyco/opencode/releases > latest
+curl -fsSL https://opencode.ai/v2/install > opencode-install.sh
+sed -i 's|INSTALL_DIR=$HOME/.opencode/bin|INSTALL_DIR=$HOME/sw/opencode-$latest/bin|' opencode-install.sh 
+bash ./opencode-install.sh  --no-modify-path
+# integrate opencode with claude
+$HOME/sw/opencode-2.6.7/bin/opencode service set env OPENCODE_CLAUDE_PATH "$HOME/sw/claude-2.1.358/bin/claude" 
+# change is made to ~/.config/opencode/service.json 
+~/sw/opencode-2.6.7/bin/opencode run --model claude-agent/haiku  "Reply with the single word on your own model version"
+cat << 'EOF' > $HOME/.config/opencode/opencode.jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "plugins": [
+    {
+      "package": "@bybrawe/opencode-goal",
+      "options": {
+        "autonomous": false
+      }
+    }
+  ]
+}
+EOF
+
+
+## GBRAIN init
+$HOME/sw/gbrain-0.60.843/gbrain config set provider_base_urls.llama-server http://localhost:$LLAMA_PORT/v1
+
+ 
