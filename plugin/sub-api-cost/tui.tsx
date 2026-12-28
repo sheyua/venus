@@ -1,6 +1,6 @@
 import { Plugin } from "@opencode/plugin/tui"
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js"
-import { buildCatalog, formatUSD, summarize, type Catalog, type Step } from "./pricing"
+import { buildCatalog, formatUSD, isVisible, summarize, type Catalog, type Step } from "./pricing"
 
 const PRICES_URL = "https://models.dev/api.json"
 const DAY = 24 * 60 * 60 * 1000
@@ -125,10 +125,10 @@ function CostPanel(props: { context: any; sessionID: string; catalog: () => Cata
   const muted = () => context.theme.text.muted
 
   return (
-    <Show when={summary().rows.length > 0 || failed()}>
+    <Show when={isVisible(summary()) || failed()}>
       <box>
         <text fg={context.theme.text.base}>
-          <b>API-equivalent cost</b>
+          <b>Covered by plan</b>
         </text>
         <Show when={!failed()} fallback={<text fg={muted()}>could not read usage</text>}>
           <text fg={muted()}>{`≈ ${formatUSD(summary().total)} at API prices`}</text>
@@ -149,7 +149,7 @@ function CostPanel(props: { context: any; sessionID: string; catalog: () => Cata
 }
 
 export default Plugin.define({
-  id: "local.api-cost.tui",
+  id: "local.sub-api-cost.tui",
   setup(context: any) {
     const [prices, updatePrices] = context.storage.store("prices", {
       initial: { fetched: 0, catalog: {} as Catalog },

@@ -29,7 +29,8 @@ export type ModelLike = { id: string; modelID: string; providerID: string; name:
 export type Catalog = Record<string, Rate[]>
 
 export type Row = { name: string; cost: number; state: "priced" | "free" | "unknown" }
-export type Summary = { total: number; subagents: number; rows: Row[] }
+/** `billed` is true when OpenCode recorded a real cost for at least one step. */
+export type Summary = { total: number; subagents: number; billed: boolean; rows: Row[] }
 
 // Plan-based providers list no prices, so use the vendor's public API prices.
 const VENDOR: Record<string, string> = { "claude-agent": "anthropic" }
@@ -66,7 +67,10 @@ export function findRates(
   model: ModelLike | undefined,
   catalog: Catalog,
 ): Rate[] | undefined {
-  if (model && model.cost.length > 0) return [...model.cost]
+  // Claude Agent's listed prices depend on the current login, so earlier plan
+  // usage would change price after switching. Always use Anthropic's rates.
+  const listed = model && model.cost.length > 0 ? [...model.cost] : undefined
+  if (listed && step.providerID !== "claude-agent") return listed
   const vendor = VENDOR[step.providerID] ?? step.providerID
   const names = [model?.name, model?.modelID, step.modelID].filter((name): name is string => !!name)
   const rates = names.map((name) => catalog[key(vendor, name)]).find((found) => found !== undefined)
@@ -74,7 +78,7 @@ export function findRates(
   // models.dev lists the five-minute rate (1.25x).
   if (rates && step.providerID === "claude-agent")
     return rates.map((rate) => ({ ...rate, cache: { read: rate.cache.read, write: rate.input * 2 } }))
-  return rates
+  return rates ?? listed
 }
 
 /** Same formula as OpenCode, including the higher price tiers for large contexts. */
@@ -94,6 +98,7 @@ export function stepCost(tokens: Tokens, rates: readonly Rate[]): number {
   )
 }
 
+/** Estimates only the usage OpenCode recorded no cost for; it already shows the rest as "spent". */
 export function summarize(
   steps: Iterable<Step>,
   rootID: string,
@@ -103,12 +108,19 @@ export function summarize(
   const rows = new Map<string, Row>()
   let total = 0
   let subagents = 0
+  let billed = false
   for (const step of steps) {
+    if (step.recorded > 0) {
+      billed = true
+      continue
+    }
+    const { input, output, reasoning, cache } = step.tokens
+    if (input + output + reasoning + cache.read + cache.write === 0) continue
     const model = models.find((item) => item.providerID === step.providerID && item.id === step.modelID)
     const rates = findRates(step, model, catalog)
-    const cost = step.recorded > 0 ? step.recorded : rates ? stepCost(step.tokens, rates) : 0
+    const cost = rates ? stepCost(step.tokens, rates) : 0
     const free = rates?.every((rate) => !rate.input && !rate.output && !rate.cache.read && !rate.cache.write)
-    const state = step.recorded > 0 ? "priced" : !rates ? "unknown" : free ? "free" : "priced"
+    const state = !rates ? "unknown" : free ? "free" : "priced"
     const id = `${step.providerID}/${step.modelID}`
     const row = rows.get(id) ?? { name: model?.name ?? step.modelID, cost: 0, state }
     row.cost += cost
@@ -117,7 +129,12 @@ export function summarize(
     total += cost
     if (step.sessionID !== rootID) subagents += cost
   }
-  return { total, subagents, rows: [...rows.values()].sort((a, b) => b.cost - a.cost) }
+  return { total, subagents, billed, rows: [...rows.values()].sort((a, b) => b.cost - a.cost) }
+}
+
+/** Hidden when there is nothing to add to OpenCode's own cost display. */
+export function isVisible(summary: Summary): boolean {
+  return summary.rows.some((row) => !summary.billed || row.state !== "free")
 }
 
 export function formatUSD(value: number): string {
